@@ -29,6 +29,7 @@ forecast: Solcast live, or Forecast.Solar x factor    sensor.pv_remaining_correc
   - mean daylight house load (7 d) x hours to sunset  sensor.pv_remaining_usable
 missing energy to 100 %                               sensor.battery_missing_kwh
 SOC, 3 h surplus max, grid and battery power          reserve mode, dark day, safeguard
+SOC vs. the inverter's discharge floor                protective charge priority
                           |
                           v
           sensor.battery_charge_target_a, one of 0 / 6 / 12 / 18 / 25 A
@@ -38,6 +39,7 @@ Rule order of the target stage (first match wins):
 
 | # | Condition | Stage | Why |
 |---|---|---|---|
+| 0 | SOC below the inverter's discharge floor (leave at floor + 3) | 25 | the inverter's own protective charge has priority, even over the emergency stop |
 | 1 | emergency stop flag | 0 | safeguard executed through the normal write path |
 | 2 | sun below horizon | 25 | nothing to steer at night; normal behaviour |
 | 3 | SOC < reserve, reserve mode, dark day, usable ≤ missing × 1.3 | 25 | the forecast cannot be trusted to fill the battery |
@@ -76,6 +78,22 @@ architecture is therefore deliberately minimal:
   (no window wait, budget ignored). The 4-minute persistence lives in a
   `binary_sensor` with `delay_on`, so the safeguard can fire again while the
   condition persists (a template trigger that is already true never fires again).
+  It only arms with PV > 300 W, SOC at or above the reserve, operation mode
+  `general` and manual mode off: grid charging that the inverter starts itself
+  (protective charge at the discharge floor, eco mode) is not a fault, and
+  stopping it once held an empty battery at 0 A for 13 hours.
+* **Protective charge beats the emergency stop.** Below the discharge floor
+  (100 − depth of discharge on-grid, read from the inverter, 15 % if unknown)
+  the target is 25 and the emergency path writes 25 instead of 0. The battery's
+  own protection must never be blocked by a safeguard of this package.
+* **Manual mode.** `input_boolean.gfc_manual_mode` stops control, safeguard
+  and reconcile, so a hand-set current or operation mode is not overwritten.
+  Switching it off triggers a reconcile.
+* **Latched states are loud.** "GFC Notifications" calls `script.gfc_notify`
+  (persistent notification, plus a push if `input_text.gfc_notify_service` is
+  set) when the flag goes on, on a write alarm, after 2.5 h of connection
+  errors, when the SOC stays below 8 % for 30 min, and daily at 19:00 while
+  the flag or manual mode is on or the SOC is below 8 %. It never writes.
 * **Reconcile without branches.** Every 2 h at minute 37 and on HA start it
   writes the current target. Thanks to write-only-on-change this costs zero
   writes in normal operation and heals any deviation.
@@ -102,6 +120,8 @@ Details that matter:
   the release script.
 * Arming requires an initial sync (`automation.trigger` on the reconcile)
   because the control only reacts to *changes* of the target.
+* The protective charge priority has a 3-point hysteresis and only turns on
+  below the floor after a reload, so it does not flap around the floor.
 
 ## Accepted residual risks
 

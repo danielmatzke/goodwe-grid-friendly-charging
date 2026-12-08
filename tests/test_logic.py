@@ -155,10 +155,12 @@ def test_reserve_mode_hysteresis():
 
 
 def test_grid_import_while_charging():
+    # Sun up, SOC above the reserve, mode general (details: test_safeguards.py).
     cfg = ENT["binary_sensor.gfc_grid_import_while_charging"]
-    w = world(sensor__meter_active_power_total="-400", sensor__battery_power="-300")
+    base = dict(sensor__pv_power="1500", select__goodwe_inverter_operation_mode="general")
+    w = world(sensor__meter_active_power_total="-400", sensor__battery_power="-300", **base)
     assert render_entity(w, cfg) == "True"
-    w = world(sensor__meter_active_power_total="-400", sensor__battery_power="300")
+    w = world(sensor__meter_active_power_total="-400", sensor__battery_power="300", **base)
     assert render_entity(w, cfg) == "False"                   # discharging is fine
 
 

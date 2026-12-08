@@ -12,6 +12,14 @@
 #     operation and heals any deviation (failed write, HA killed mid-write…).
 #   * script.gfc_release_charging_25a is the ONLY way to clear the emergency
 #     stop flag.
+#   * Below the inverter's discharge floor the emergency path writes 25 A
+#     instead of 0 A (binary_sensor.gfc_protective_charge_priority): the
+#     inverter's own protective charge always has priority.
+#   * input_boolean.gfc_manual_mode: control, reconcile and safeguard stand
+#     still, nothing writes; switching it off triggers the reconcile.
+#   * automation "GFC Notifications" + script.gfc_notify: persistent
+#     notification and optional push (input_text.gfc_notify_service) on
+#     emergency stop, write-path alarms, low SOC; they never write.
 #
 # BOOTSTRAP SAFETY: the control automation ships with `initial_state: false`,
 # so installing this package never writes to the inverter. Observe
@@ -84,6 +92,45 @@ script:
           notification_id: gfc_release
     mode: single
 
+  gfc_notify:
+    alias: "GFC: notify"
+    icon: mdi:message-alert
+    description: >-
+      Sends a GFC notification: always as a persistent notification in the HA
+      UI and, if input_text.gfc_notify_service holds a notify action (for
+      example notify.mobile_app_my_phone), also as a push. Writes nothing.
+    fields:
+      title:
+        description: Title of the notification
+        example: "GFC: emergency stop active"
+      message:
+        description: Text of the notification
+        example: "The safeguard set the emergency stop."
+      urgent:
+        description: true = time-sensitive push (iOS interruption level)
+        example: true
+    sequence:
+      - action: persistent_notification.create
+        data:
+          title: "{{ title }}"
+          message: "{{ message }}"
+      - if:
+          - condition: template
+            value_template: >-
+              {{ states('input_text.gfc_notify_service').startswith('notify.')
+                 and states('input_text.gfc_notify_service') | length > 7 }}
+        then:
+          - action: "{{ states('input_text.gfc_notify_service') }}"
+            data:
+              title: "{{ title }}"
+              message: "{{ message }}"
+              data:
+                push:
+                  interruption-level: "{{ 'time-sensitive' if urgent | default(false) else 'active' }}"
+            continue_on_error: true
+    mode: queued
+    max: 10
+
 automation:
   - id: gfc_control
     alias: "GFC Control: write charge current stage"
@@ -105,7 +152,10 @@ automation:
       condition 0 blocks it) is the RESTART-PROOF watchdog: for:-timers and
       edges die on reload/restart (the flag is restored as on without a new
       edge), the tick does not. Odd minutes = outside the poll window.
-      Maximum grid-import gap therefore 20 min.
+      Maximum grid-import gap therefore 20 min. Manual mode on = no run at
+      all, not even an emergency write (a missing manual-mode entity does not
+      block). The emergency path writes 25 instead of 0 A while
+      binary_sensor.gfc_protective_charge_priority is on.
     triggers:
       - trigger: state
         entity_id: sensor.battery_charge_target_a
@@ -131,6 +181,8 @@ automation:
         id: emergency_watch_tick
     conditions:
       - condition: template
+        value_template: '{{ not is_state("input_boolean.gfc_manual_mode", "on") }}'
+      - condition: template
         value_template: >-
           {{ trigger.id != "emergency_watch_tick"
              or is_state("input_boolean.gfc_emergency_stop", "on") }}
@@ -150,7 +202,8 @@ automation:
           emergency: >-
             {{ trigger.id in ["emergency", "emergency_watch", "emergency_watch_tick"]
                or is_state("input_boolean.gfc_emergency_stop", "on") }}
-          target: '{{ "0" if emergency else trigger.to_state.state }}'
+          priority: '{{ is_state("binary_sensor.gfc_protective_charge_priority", "on") }}'
+          target: '{{ ("25" if priority else "0") if emergency else trigger.to_state.state }}'
       - choose:
           - conditions:
               - condition: template
@@ -158,7 +211,7 @@ automation:
             sequence:
               - action: shell_command.gfc_set_charge_current_emergency
                 data:
-                  ampere: 0
+                  ampere: "{{ 25 if priority else 0 }}"
                 continue_on_error: true
         default:
           - action: shell_command.gfc_set_charge_current
@@ -175,7 +228,8 @@ automation:
           name: GFC Control
           message: >-
             Write attempt {{ target }} A{{ " (EMERGENCY STOP, emergency path, trigger "
-            ~ trigger.id ~ ")" if emergency else "" }} — result:
+            ~ trigger.id ~ (", protective charge has priority" if priority else "")
+            ~ ")" if emergency else "" }} — result:
             {{ states("sensor.charge_control_result") }} (details: charge_control_log.jsonl)
           entity_id: sensor.battery_charge_target_a
     mode: single
@@ -191,7 +245,10 @@ automation:
       armed). The 4-min persistence lives in the binary_sensor (delay_on), so
       the 10-min backup trigger is fully qualified as well and avoids the
       edge trap. Clearing the flag: ONLY manually via
-      script.gfc_release_charging_25a.
+      script.gfc_release_charging_25a. The binary_sensor only fires where the
+      control can be the cause (PV > 300 W, SOC at or above the reserve, mode
+      general, no manual mode); in manual mode this automation sets no flag
+      either. Push: automation "GFC Notifications".
     triggers:
       - trigger: state
         entity_id: binary_sensor.gfc_grid_import_while_charging
@@ -201,6 +258,8 @@ automation:
         minutes: /10
         id: backup
     conditions:
+      - condition: template
+        value_template: '{{ not is_state("input_boolean.gfc_manual_mode", "on") }}'
       - condition: state
         entity_id: binary_sensor.gfc_grid_import_while_charging
         state: "on"
@@ -252,7 +311,8 @@ automation:
       after HA start. Thanks to write-only-on-change this normally costs zero
       writes and heals ANY deviation, however it happened. Runs only while the
       control is armed (master switch). It deliberately does NOT clear the
-      emergency stop flag.
+      emergency stop flag. No run in manual mode; switching manual mode off
+      triggers a sync right away.
     triggers:
       - trigger: time_pattern
         hours: /2
@@ -261,10 +321,17 @@ automation:
       - trigger: homeassistant
         event: start
         id: start
+      - trigger: state
+        entity_id: input_boolean.gfc_manual_mode
+        from: "on"
+        to: "off"
+        id: manual_mode_off
     conditions:
       - condition: state
         entity_id: automation.gfc_control_write_charge_current_stage
         state: "on"
+      - condition: template
+        value_template: '{{ not is_state("input_boolean.gfc_manual_mode", "on") }}'
     actions:
       - wait_template: '{{ states("sensor.battery_charge_target_a") in ["0","6","12","18","25"] }}'
         timeout: "00:10:00"
@@ -274,3 +341,90 @@ automation:
           ampere: '{{ states("sensor.battery_charge_target_a") }}'
         continue_on_error: true
     mode: single
+
+  - id: gfc_notifications
+    alias: "GFC Notifications: emergency stop, write alarm, low SOC"
+    description: >-
+      Writes nothing. Calls script.gfc_notify for states that would otherwise
+      only be visible in the HA UI – on the reference system an emergency stop
+      once held the battery at 0 A for 13 hours unnoticed. Immediately:
+      emergency stop flag set, write-path alarm (ALARM_readback, budget_stop,
+      config_error). After 2.5 h: connection_error (by then the next reconcile
+      has failed too). SOC below 8 % for 30 min. Every day at 19:00 a reminder
+      while SOC < 8 %, the emergency stop or manual mode persists – this also
+      catches states whose edge a restart swallowed.
+    triggers:
+      - trigger: state
+        entity_id: input_boolean.gfc_emergency_stop
+        from: "off"
+        to: "on"
+        id: emergency
+      - trigger: state
+        entity_id: sensor.charge_control_result
+        to:
+          - ALARM_readback
+          - budget_stop
+          - config_error
+        id: alarm
+      - trigger: state
+        entity_id: sensor.charge_control_result
+        to: connection_error
+        for: "02:30:00"
+        id: connection
+      - trigger: numeric_state
+        entity_id: sensor.battery_state_of_charge
+        below: 8
+        for: "00:30:00"
+        id: soc_low
+      - trigger: time
+        at: "19:00:00"
+        id: evening
+    conditions:
+      - condition: template
+        value_template: >-
+          {{ trigger.id != 'evening'
+             or states('sensor.battery_state_of_charge') | float(100) < 8
+             or is_state('input_boolean.gfc_emergency_stop', 'on')
+             or is_state('input_boolean.gfc_manual_mode', 'on') }}
+    actions:
+      - variables:
+          soc: "{{ states('sensor.battery_state_of_charge') }}"
+          last_value: "{{ state_attr('sensor.charge_control_result', 'last_value') }}"
+          flag_on: "{{ is_state('input_boolean.gfc_emergency_stop', 'on') }}"
+          title: >-
+            {{ {'emergency': 'GFC: emergency stop active',
+                'alarm': 'GFC: write path alarm',
+                'connection': 'GFC: inverter not reachable',
+                'soc_low': 'GFC: battery below 8 %',
+                'evening': 'GFC: reminder'}[trigger.id] }}
+          text: >-
+            {% if trigger.id == 'emergency' %}The safeguard set the emergency
+            stop (grid import while charging). The charge current is held at
+            0 A, at 25 A below the discharge floor. Find the cause, then run
+            the script "GFC: release charging (25 A)".
+            {%- elif trigger.id == 'alarm' %}The write path reports
+            {{ states('sensor.charge_control_result') }}. The charge current
+            on the inverter is uncertain; details in charge_control_log.jsonl.
+            {%- elif trigger.id == 'connection' %}The control has not reached
+            the inverter for 2.5 hours. The inverter keeps the last value
+            written.
+            {%- elif trigger.id == 'soc_low' %}State of charge {{ soc }} % for
+            30 minutes. Emergency stop {{ 'on' if flag_on else 'off' }}, last
+            charge current {{ last_value }} A.
+            {%- else %}{{ [
+                 'State of charge ' ~ soc ~ ' %' if soc | float(100) < 8 else '',
+                 'Emergency stop is active' if flag_on else '',
+                 'Manual mode is on, the control writes nothing'
+                   if is_state('input_boolean.gfc_manual_mode', 'on') else ''
+               ] | select | join('. ') }}.{% endif %}
+      - action: script.gfc_notify
+        data:
+          title: "{{ title }}"
+          message: "{{ text }}"
+          urgent: "{{ trigger.id in ['emergency', 'alarm'] }}"
+      - action: logbook.log
+        data:
+          name: GFC Notifications
+          message: "{{ trigger.id }}: {{ title }} – {{ text }}"
+    mode: queued
+    max: 5

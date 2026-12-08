@@ -14,19 +14,20 @@ EXTERNAL = {
     # GoodWe integration
     "sensor.battery_state_of_charge", "sensor.battery_power", "sensor.pv_power",
     "sensor.load", "sensor.meter_active_power_total",
+    "select.goodwe_inverter_operation_mode", "number.goodwe_depth_of_discharge_on_grid",
     # Forecast.Solar integration
     "sensor.energy_production_today_remaining",
     # Home Assistant core
     "sun.sun",
 }
-REF = re.compile(r"\b((?:sensor|binary_sensor|input_boolean|input_number|automation|script|"
-                 r"shell_command|sun)\.[a-z0-9_]+)\b")
+REF = re.compile(r"\b((?:sensor|binary_sensor|input_boolean|input_number|input_text|automation|"
+                 r"script|shell_command|sun|select|number)\.[a-z0-9_]+)\b")
 
 
 def defined_entities(pkgs):
     out = set()
     for pkg in pkgs.values():
-        for dom in ("input_number", "input_boolean", "script", "shell_command"):
+        for dom in ("input_number", "input_boolean", "input_text", "script", "shell_command"):
             out |= {f"{dom}.{k}" for k in (pkg.get(dom) or {})}
         for a in pkg.get("automation") or []:
             out.add(f"automation.{slug(a['alias'])}")

@@ -75,3 +75,21 @@ this hardware.
 * An adversarial review of the write path (several independent reviewers
   trying to break it) found blockers three times before the final, simpler
   architecture passed. For anything that writes to hardware this was worth it.
+
+## Safety layer
+
+* **The inverter protects the battery itself – a safeguard must not get in
+  the way.** After three dark days the SOC drifted to 3 %. The inverter
+  started a protective charge from the grid (about 2 kW). The original
+  safeguard ("grid import while charging") read that as a fault, set the
+  emergency stop, and the control held the battery at 0 A for 13 hours. A
+  user-configured eco charge later that day was stopped the same way. Now the
+  safeguard only arms with PV > 300 W, SOC at or above the reserve and
+  operation mode `general`, and below the discharge floor the stage is 25 A
+  even with the emergency stop set.
+* **Latched safety states must be loud.** The emergency stop was visible only
+  in the HA UI and went unnoticed for a day. A flag that stays set until a
+  human clears it needs a push notification and a daily reminder.
+* **Give the user a way to take over.** Changing the charge current by hand
+  while the control is armed starts a tug of war (the reconcile writes the
+  stage back). A manual-mode switch that stops every writer avoids it.

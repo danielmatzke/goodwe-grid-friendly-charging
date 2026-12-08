@@ -53,6 +53,7 @@ Ask for, or find out together with the user:
 | Typical battery voltage while charging (V) | stage power | read `sensor.battery_voltage` around 50 % SOC |
 | Current discharge floor | reserve setting | DoD 85 % on-grid = floor 15 % |
 | Solcast hobbyist rooftop site (optional, recommended) | forecast | site id + API key |
+| Phone with the HA companion app (optional, recommended) | push notifications | `notify.mobile_app_my_phone` |
 | Time zone | dashboard | `Europe/Berlin` |
 
 Store connection details in environment variables for this session, e.g.
@@ -78,6 +79,8 @@ Store connection details in environment variables for this session, e.g.
    | `sensor.pv_power` | `ppv` | W |
    | `sensor.load` | `load_ptotal` ("Load") | W, measured house load |
    | `sensor.meter_active_power_total` | `meter_active_power_total` | W, **positive = export** |
+   | `select.goodwe_inverter_operation_mode` | operation mode (setting) | `general`, `eco`, … – **read only** |
+   | `number.goodwe_depth_of_discharge_on_grid` | DoD on-grid (setting) | %, floor = 100 − DoD – **read only** |
 
    Entity IDs differ between installations (e.g. a device-name prefix like
    `sensor.goodwe_load`). Query `$HA_URL/api/states` and compare names and
@@ -197,6 +200,18 @@ inverter's discharge floor. Turn `input_boolean.gfc_use_solcast` on if Solcast
 is configured, and trigger one Solcast fetch (`homeassistant.update_entity` on
 `sensor.solcast_forecast_raw`; each call costs one of the 10 daily calls).
 
+Push notifications: set `input_text.gfc_notify_service` to the user's notify
+action, e.g. `notify.mobile_app_my_phone` (list them with
+`GET $HA_URL/api/services`, domain `notify`). Left empty, the package only
+creates persistent notifications in HA. Send one test and ask the user whether
+it arrived:
+
+```sh
+curl -s -X POST -H "Authorization: Bearer $HA_TOKEN" -H "Content-Type: application/json" \
+  $HA_URL/api/services/script/gfc_notify \
+  -d '{"title":"GFC: test","message":"Test notification from the charging control."}'
+```
+
 **Check 4:** all of these have valid states (not `unavailable`) during
 daylight: `sensor.pv_remaining_corrected`, `sensor.pv_remaining_usable`,
 `sensor.battery_missing_kwh`, `sensor.battery_charge_target_a`,
@@ -238,7 +253,8 @@ Optional: set up the [dashboard](dashboard/README.md) now.
 
 ## 6. Arming (only with the user's explicit go)
 
-1. Pre-check: `input_boolean.gfc_emergency_stop` off;
+1. Pre-check: `input_boolean.gfc_emergency_stop` and
+   `input_boolean.gfc_manual_mode` off;
    `sensor.battery_charge_target_a` in {0, 6, 12, 18, 25};
    `sensor.charge_control_result` not `ALARM_readback`; automations
    "GFC Safeguard" and "GFC Reconcile" on.
@@ -273,8 +289,24 @@ grid import while charging, battery full in the afternoon.
   `ALARM_readback_failed`, `budget_warning` (≥ 25 writes/day),
   `budget_stop` (≥ 40) need attention.
 * **Safeguard:** if `binary_sensor.gfc_grid_import_while_charging` fires
-  (import > 300 W while charging > 200 W for 4 min), the flag stops charging.
-  Find the cause before releasing.
+  (import > 300 W while charging > 200 W for 4 min, with PV > 300 W, SOC at or
+  above the reserve, operation mode `general` and manual mode off), the flag
+  stops charging. Find the cause before releasing. The extra conditions keep
+  it away from grid charging the inverter starts itself (protective charge at
+  the discharge floor, eco mode, a user-set charge).
+* **Protective charge has priority:** below the inverter's discharge floor
+  (100 − depth of discharge on-grid, hysteresis + 3 points)
+  `binary_sensor.gfc_protective_charge_priority` turns on and the stage is
+  25 A, even when the emergency stop flag is set. The control never holds a
+  nearly empty battery at 0 A.
+* **Manual mode:** before changing the charge current or the operation mode
+  by hand, turn on `input_boolean.gfc_manual_mode`. Control, safeguard and
+  reconcile then write nothing. Turning it off triggers a reconcile, which
+  restores the stage.
+* **Notifications** (automation "GFC Notifications", via `script.gfc_notify`):
+  emergency stop set, `ALARM_readback` / `budget_stop` / `config_error`,
+  `connection_error` for 2.5 h, SOC below 8 % for 30 min, and at 19:00 a
+  reminder while the flag or manual mode is on or the SOC is below 8 %.
 * **Recorder retention:** HA keeps history for 10 days by default. Run the
   dashboard at least every ~9 days or extend `recorder: purge_keep_days`.
 * **Solcast** returns empty replies on some days for hours; the chain falls

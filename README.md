@@ -49,8 +49,14 @@ SOC, PV, load, grid -----------> target stage  0 / 6 / 12 / 18 / 25 A
   the reserve, dark days (detected from measurement), forecast too low, almost
   full. In the morning, if the forecast covers the missing energy three times
   over, charging is paused (0 A) to keep headroom.
-* A **safeguard** watches for grid import while charging and sets an emergency
-  stop flag (0 A). There is exactly one write path and one master switch.
+* A **safeguard** watches for grid import while charging in the sun and sets
+  an emergency stop flag (0 A). It ignores grid charging the inverter starts
+  itself, and below the inverter's discharge floor the limit stays open even
+  with the flag set, so the battery's own protective charge is never blocked.
+  There is exactly one write path and one master switch.
+* A **manual mode** switch stops every writer while you change settings by
+  hand, and **notifications** (persistent, optionally pushed to your phone)
+  report an emergency stop, write alarms and a very low state of charge.
 
 Details: [docs/architecture.md](docs/architecture.md).
 
@@ -133,6 +139,8 @@ Run the tests with `pip install -r requirements-dev.txt && python -m pytest test
   stop) because it is unknown whether the setting is stored in flash.
 * If anything looks wrong: run the script **"GFC: release charging (25 A)"** –
   it restores normal inverter behaviour – and turn the control automation off.
+* To change the charge current or the operation mode yourself, switch on
+  **"GFC Manual Mode"** first, otherwise the control writes its stage back.
 
 Not affiliated with GoodWe, BYD, Solcast or Home Assistant. Product names are
 used only to describe compatibility. The Solcast hobbyist tier is for

@@ -86,3 +86,22 @@ input_boolean:
   gfc_use_solcast:
     name: "GFC Use Solcast"
     icon: mdi:weather-sunny-alert
+
+  # Manual mode. On = control, reconcile and safeguard stand still: nothing
+  # writes to the inverter, settings you make yourself (inverter app, HA) stay
+  # as they are. The release script still works (it is a deliberate action).
+  # Off = normal operation; switching it off triggers the reconcile, which
+  # writes the current target stage. A reminder is sent every evening at 19:00
+  # while it is on.
+  gfc_manual_mode:
+    name: "GFC Manual Mode"
+    icon: mdi:hand-back-right
+
+input_text:
+  # Push target for the GFC notifications, e.g. notify.mobile_app_my_phone
+  # (Developer tools → Actions lists your notify actions). Empty = the
+  # notifications only appear as persistent notifications in the HA UI.
+  gfc_notify_service:
+    name: "GFC Notify Service"
+    max: 100
+    icon: mdi:cellphone-message

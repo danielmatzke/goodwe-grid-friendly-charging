@@ -1,8 +1,8 @@
 """Minimal emulation of the Home Assistant template environment for tests.
 
 Implements just what the GFC templates use: states(), is_state(),
-state_attr(), has_value(), now(), utcnow(), as_datetime(), today_at(),
-timedelta, the `match`/`search` tests and `this`. Values behave like in HA:
+state_attr(), has_value(), is_number(), now(), utcnow(), as_datetime(),
+today_at(), timedelta, the `match`/`search` tests and `this`. Values behave like in HA:
 states are strings, missing entities are 'unknown'.
 
 It is NOT a full HA re-implementation. It exists to pin down the decision
@@ -85,11 +85,24 @@ class World:
         g["today_at"] = lambda t="00:00": self.now.replace(
             hour=int(t.split(":")[0]), minute=int(t.split(":")[1]), second=0, microsecond=0)
         g["timedelta"] = timedelta
+        g["is_number"] = _is_number
+        env.filters["is_number"] = _is_number
         g["this"] = this or This()
         return env
 
-    def render(self, template, this=None):
-        return self.env(this).from_string(template).render().strip()
+    def render(self, template, this=None, **variables):
+        """Render a template; keyword arguments become template variables
+        (e.g. trigger=..., emergency=True for automation templates)."""
+        return self.env(this).from_string(template).render(**variables).strip()
+
+
+def _is_number(value):
+    """HA's is_number: True for finite numbers and numeric strings."""
+    try:
+        f = float(value)
+    except (TypeError, ValueError):
+        return False
+    return f == f and f not in (float("inf"), float("-inf"))
 
 
 def _as_datetime(value):

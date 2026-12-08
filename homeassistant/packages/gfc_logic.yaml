@@ -151,6 +151,8 @@ template:
       # (at 327 V ≈ 0 / 2.0 / 3.9 / 5.9 kW / open).
       #
       # Rule order (first match wins):
+      #   0. protective charge priority: SOC below the inverter's discharge
+      #      floor (binary_sensor.gfc_protective_charge_priority)  → 25
       #   1. emergency stop flag on                                 → 0
       #   2. night (sun below horizon)                              → 25
       #   3. SOC below reserve, reserve mode, dark day, or the
@@ -174,6 +176,11 @@ template:
       # flag, and the normal control path executes it. There is exactly ONE
       # write path (the bugs found in reviews all came from several writing
       # automations coupling their state).
+      #
+      # Rule 0 comes BEFORE the emergency stop: below the discharge floor the
+      # inverter may start a protective charge from the grid on its own. On the
+      # reference system an older safeguard mistook exactly that for a fault
+      # and blocked it at 3 % SOC (docs/lessons-learned.md).
       #
       # Constants are kept here on purpose (not as sliders); tune via
       # template.reload.
@@ -205,7 +212,9 @@ template:
                    | float(25) | round(0) | int | string) %}
           {% set was25 = current == '25' %}
           {% set was0 = current == '0' %}
-          {% if is_state('input_boolean.gfc_emergency_stop', 'on') %}
+          {% if is_state('binary_sensor.gfc_protective_charge_priority', 'on') %}
+            25
+          {% elif is_state('input_boolean.gfc_emergency_stop', 'on') %}
             0
           {% elif not is_state('sun.sun', 'above_horizon') %}
             25
@@ -248,6 +257,27 @@ template:
           {% set was_on = this.state | default('off') == 'on' %}
           {{ soc < (reserve + 2 if was_on else reserve) }}
 
+      #── Protective charge priority ─────────────────────────────────────────────
+      # entity_id: binary_sensor.gfc_protective_charge_priority
+      # On while the SOC is below the inverter's discharge floor
+      # (100 − number.goodwe_depth_of_discharge_on_grid), off only 3 points
+      # above it. While on, 25 A applies even with the emergency stop flag set:
+      # the target template (rule 0) AND the emergency path of the control
+      # automation read this entity, so the inverter's own protective charge
+      # is never blocked. SOC unknown → off (the other rules apply unchanged);
+      # depth of discharge unknown → floor 15 %. If your depth-of-discharge
+      # entity has a different ID, replace it here.
+      - name: "GFC Protective Charge Priority"
+        unique_id: gfc_protective_charge_priority
+        icon: mdi:battery-alert-variant
+        state: >-
+          {% set soc = states('sensor.battery_state_of_charge') %}
+          {% set dod = states('number.goodwe_depth_of_discharge_on_grid') %}
+          {% set floor = (100 - dod | float) if is_number(dod) else 15 %}
+          {% set was_on = this.state | default('off') == 'on' %}
+          {{ is_number(soc)
+             and soc | float < (floor + 3 if was_on else floor) }}
+
       #── Dark day ──────────────────────────────────────────────────────────────
       # entity_id: binary_sensor.gfc_dark_day
       # Detected from MEASUREMENT, not forecast: sun up AND time ≥ 10:30 AND
@@ -279,6 +309,14 @@ template:
       # trigger edge, so the safeguard can fire repeatedly while the condition
       # persists (a template trigger that is already true never fires again).
       # float(0) defaults: unavailable -> false -> no false alarm.
+      # Only where the control CAN be the cause: PV producing (> 300 W), SOC at
+      # or above the reserve, operation mode "general", no manual mode. Grid
+      # charging without sun, below the reserve or in eco mode comes from the
+      # inverter itself (protective charge, eco schedule). Without these
+      # conditions the safeguard blocked a protective charge at 3 % SOC on the
+      # reference system. The original worry – that writing 25 A at night makes
+      # the inverter charge from the grid – did not show up in three months of
+      # 25 A every night.
       - name: "GFC Grid Import While Charging"
         unique_id: gfc_grid_import_while_charging
         device_class: problem
@@ -286,4 +324,9 @@ template:
         delay_on: "00:04:00"
         state: >-
           {{ states('sensor.meter_active_power_total') | float(0) < -300
-             and states('sensor.battery_power') | float(0) < -200 }}
+             and states('sensor.battery_power') | float(0) < -200
+             and states('sensor.pv_power') | float(0) > 300
+             and states('sensor.battery_state_of_charge') | float(0)
+                 >= states('input_number.min_reserve_soc') | float(20)
+             and is_state('select.goodwe_inverter_operation_mode', 'general')
+             and not is_state('input_boolean.gfc_manual_mode', 'on') }}
