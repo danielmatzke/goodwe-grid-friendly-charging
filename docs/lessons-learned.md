@@ -26,6 +26,15 @@ this hardware.
   energy. The voltage of LFP is too flat in this range to tell estimator drift
   from real BMS self-consumption with certainty. Harmless for the control (low
   SOC → 25 A), but worth watching in long dark periods.
+* **The SOC estimate can jump at the bottom.** After two days at the floor the
+  reported SOC fell from 8 % to 1 % within six minutes, with no energy flowing
+  and the voltage at the lowest value seen (295 V on a 7.7 kWh HVS). The
+  displayed 8 % had been too high.
+* **Protective charge, observed:** at a displayed SOC of about 1–3 % the
+  inverter charges from the grid by itself at ~2 kW for 8–15 minutes (about
+  0.5 kWh) until 8–9 %, in operation mode `general` as well as `eco`. In a dark
+  spell in December it ran every second day. Nothing in this package may block
+  it (see "Safety layer").
 * **BMS float sag:** after reaching 100 % the reported SOC drops to 96–98 %
   without real discharge; the inverter only recharges below ~95 %. Hence the
   dead band around "almost full".

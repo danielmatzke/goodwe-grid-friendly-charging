@@ -62,23 +62,28 @@ Details: [docs/architecture.md](docs/architecture.md).
 
 ## Results on the reference system
 
-68 complete days (September – November 2026), measured operation compared with
-a simulation of the same days with greedy charging (same PV, same house load):
+100 complete days (September – mid-December 2026), measured operation compared
+with a simulation of the same days with greedy charging (same PV, same house
+load):
 
 | Metric (mean per day) | Grid-friendly | Greedy (simulated) |
 |---|---|---|
-| Export 11:00–15:00 | 8.6 kWh | 10.4 kWh |
-| Export 11:00–15:00, sunny days only (34) | 14.9 kWh | 18.4 kWh |
-| Battery full at (days where both got full) | 13:55 | 11:44 |
-| Daily export peak | 5.9 kW | 6.2 kW |
-| Inverter writes | 2.9 (max 10) | – |
+| Export 11:00–15:00 | 6.5 kWh | 7.8 kWh |
+| Export 11:00–15:00, sunny days only (38) | 14.3 kWh | 17.7 kWh |
+| Battery full at (days where both got full) | 13:48 | 11:41 |
+| Daily export peak | 4.8 kW | 4.9 kW |
+| Inverter writes | 2.4 (max 10) | – |
 
-* In total **124 kWh (−18 %) less export in the midday window**.
+* In total **138 kWh (−18 %) less export in the midday window**.
 * At the moment of the simulated greedy neighbourhood's peak, the system fed in
-  on average 1.1 kW less (53 days with relevant export; higher on only 2 days).
-* 202 verified writes, **0 failed read-backs**, 0 write errors.
-* On 7 of 68 days the controlled system exported slightly more than greedy at
+  on average 1.0 kW less (66 days with relevant export; higher on only 5 days).
+* 248 verified writes, all confirmed on the first attempt: **0 failed
+  read-backs**, 0 write errors.
+* On 10 of 100 days the controlled system exported slightly more than greedy at
   midday (bursty cloudy days, where a single sunny spell hides a dark day).
+* From late November the surplus is rarely large enough to steer: the limit
+  mostly stays open and both curves coincide. Most of the effect comes from
+  spring to autumn.
 
 Reference hardware: GoodWe GW10KN-ET (firmware 04029-10-S11 / 02041-33-S00),
 BYD Battery-Box Premium HVS 7.7 (BMU 3.27, BMS 3.32), 9.7 kWp south 45°,
